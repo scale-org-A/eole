@@ -171,7 +171,7 @@ setup(
         "subword-nmt>=0.3.7",
         # 1.0 removed Tokenizer.encode, decode and enable_truncation.
         # Tokenizers 1.0 removes Encoding.offsets, required by COMET span scoring.
-        "tokenizers<1",
+        "tokenizers<2",
         f"torch{_TORCH_REQUIREMENT}",
         "torch-optimi",
         "uvicorn",
