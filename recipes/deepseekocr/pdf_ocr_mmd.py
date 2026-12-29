@@ -1,0 +1,238 @@
+# Most code taken from the Deepseek github repo
+# https://github.com/deepseek-ai/DeepSeek-OCR/blob/main/DeepSeek-OCR-master/DeepSeek-OCR-vllm/run_dpsk_ocr_pdf.py
+# except part used to run the model with Eole
+import os
+import io
+import re
+import ast
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+
+class Colors:
+    RED = "\033[31m"
+    GREEN = "\033[32m"
+    YELLOW = "\033[33m"
+    BLUE = "\033[34m"
+    RESET = "\033[0m"
+
+
+def pdf_to_images_ocr_optimized(pdf_path, max_px=1024):
+    import fitz
+
+    images = []
+    doc = fitz.open(pdf_path)
+
+    for i, page in enumerate(doc):
+        rect = page.rect
+        # Scale to optimal OCR resolution
+        scale = min(max_px / rect.width, max_px / rect.height, 2.0)
+        matrix = fitz.Matrix(scale, scale)
+        pix = page.get_pixmap(matrix=matrix, alpha=False, colorspace=fitz.csRGB)
+        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        images.append(img)
+        print(f"Page {i} - input {rect.width} x {rect.height} - fitz zoom {scale} - image size {img.size}")
+
+    doc.close()
+    return images
+
+
+def pil_to_pdf_img2pdf(pil_images, output_path):
+    """
+    Convert a list of PIL Images to a pdf file
+    """
+    if not pil_images:
+        return
+    import img2pdf
+
+    image_bytes_list = []
+    for img in pil_images:
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        img_buffer = io.BytesIO()
+        img.save(img_buffer, format="JPEG", quality=95)
+        img_bytes = img_buffer.getvalue()
+        image_bytes_list.append(img_bytes)
+    try:
+        pdf_bytes = img2pdf.convert(image_bytes_list)
+        with open(output_path, "wb") as f:
+            f.write(pdf_bytes)
+    except Exception as e:
+        print(f"Error converting images to PDF: {e}")
+
+
+def re_match(text):
+    pattern = r"(<\|ref\|>(.*?)<\|/ref\|><\|det\|>(.*?)<\|/det\|>)"
+
+    matches = re.findall(pattern, text, re.DOTALL)
+
+    match_ref = []
+    matches_image = []
+    matches_other = []
+    for a_match in matches:
+        if "<|ref|>image<|/ref|>" in a_match[0]:
+            matches_image.append(a_match[0])
+        else:
+            matches_other.append(a_match[0])
+        match_ref.append((a_match[0], a_match[1], a_match[2]))
+    return match_ref, matches_image, matches_other
+
+
+def extract_coordinates_and_label(ref_text, image_width, image_height):
+
+    try:
+        label_type = ref_text[1]
+        cor_list = ast.literal_eval(ref_text[2])
+    except Exception as e:
+        print("Bad coord from inference:", e, repr(ref_text))
+        return None
+
+    return (label_type, cor_list)
+
+
+def draw_bounding_boxes(image, refs, jdx):
+
+    image_width, image_height = image.size
+    img_draw = image.copy()
+    draw = ImageDraw.Draw(img_draw)
+    overlay = Image.new("RGBA", img_draw.size, (0, 0, 0, 0))
+    draw2 = ImageDraw.Draw(overlay)
+    font = ImageFont.load_default()
+    img_idx = 0
+
+    for i, ref in enumerate(refs):
+        try:
+            result = extract_coordinates_and_label(ref, image_width, image_height)
+            if result:
+                label_type, points_list = result
+                label_type = "".join(ch for ch in label_type if ch.isprintable())
+                color = (np.random.randint(0, 200), np.random.randint(0, 200), np.random.randint(0, 255))
+                color_a = color + (20,)
+                for points in points_list:
+                    x1, y1, x2, y2 = points
+                    x1 = int(x1 / 999 * image_width)
+                    y1 = int(y1 / 999 * image_height)
+                    x2 = int(x2 / 999 * image_width)
+                    y2 = int(y2 / 999 * image_height)
+                    if label_type == "image":
+                        try:
+                            cropped = image.crop((x1, y1, x2, y2))
+                            cropped.save(f"{OUTPUT_PATH}/images/{jdx}_{img_idx}.jpg")
+                        except Exception as e:
+                            print("crop error:", e)
+                        img_idx += 1
+                    try:
+                        if label_type == "title":
+                            draw.rectangle([x1, y1, x2, y2], outline=color, width=4)
+                            draw2.rectangle([x1, y1, x2, y2], fill=color_a, outline=(0, 0, 0, 0), width=1)
+                        else:
+                            draw.rectangle([x1, y1, x2, y2], outline=color, width=2)
+                            draw2.rectangle([x1, y1, x2, y2], fill=color_a, outline=(0, 0, 0, 0), width=1)
+                        text_x = x1
+                        text_y = max(0, y1 - 15)
+                        text_bbox = draw.textbbox((0, 0), label_type, font=font)
+                        text_width = text_bbox[2] - text_bbox[0]
+                        text_height = text_bbox[3] - text_bbox[1]
+                        draw.rectangle(
+                            [text_x, text_y, text_x + text_width, text_y + text_height], fill=(255, 255, 255, 30)
+                        )
+                        draw.text((text_x, text_y), label_type, font=font, fill=color)
+                    except Exception as e:
+                        print("draw error:", e, repr(label_type))
+        except Exception as e:
+            print("DRAW ERROR:", e, repr(label_type))
+            continue
+    img_draw.paste(overlay, (0, 0), overlay)
+    return img_draw
+
+
+def process_image_with_refs(image, ref_texts, jdx):
+    result_image = draw_bounding_boxes(image, ref_texts, jdx)
+    return result_image
+
+
+if __name__ == "__main__":
+
+    from argparse import ArgumentParser
+    import yaml
+
+    parser = ArgumentParser(description="Run DeepSeek-OCR on a PDF")
+    parser.add_argument("-c", "--config", required=True)
+    parser.add_argument("--input", required=True, help="Input PDF path")
+    parser.add_argument("--output-dir", required=True)
+    args = parser.parse_args()
+
+    from eole.inference_engine import InferenceEnginePY
+    from eole.config.run import PredictConfig
+
+    OUTPUT_PATH = args.output_dir
+    INPUT_PATH = args.input
+    os.makedirs(OUTPUT_PATH, exist_ok=True)
+    os.makedirs(os.path.join(OUTPUT_PATH, "images"), exist_ok=True)
+
+    print(f"{Colors.RED}PDF loading .....{Colors.RESET}")
+    images = pdf_to_images_ocr_optimized(INPUT_PATH)
+    with open(args.config) as config_file:
+        config = PredictConfig(**yaml.safe_load(os.path.expandvars(config_file.read())))
+
+    engine = InferenceEnginePY(config)
+
+    model_input = []
+    for i in range(len(images)):
+        model_input.append(
+            {
+                "text": "{image}\n<|grounding|>Convert the document to markdown.",
+                "images": {"image": images[i]},
+            },
+        )
+
+    try:
+        pred = engine.infer_list(model_input)
+    finally:
+        engine.terminate()
+    outputs_list = []
+    for i in range(len(model_input)):
+        # pred tuple (score, estim, preds), preds batch of nbest hence 0
+        outputs_list.append(pred[2][i][0].replace("｟newline｠", "\n"))
+
+    output_path = OUTPUT_PATH
+    os.makedirs(output_path, exist_ok=True)
+
+    mmd_det_path = output_path + "/" + INPUT_PATH.split("/")[-1].replace(".pdf", "_det.mmd")
+    mmd_path = output_path + "/" + INPUT_PATH.split("/")[-1].replace(".pdf", ".mmd")
+    pdf_out_path = output_path + "/" + INPUT_PATH.split("/")[-1].replace(".pdf", "_layouts.pdf")
+    contents_det = ""
+    contents = ""
+    draw_images = []
+    jdx = 0
+    for content, img in zip(outputs_list, images):
+        page_num = "\n<--- Page Split --->"
+        contents_det += content + f"\n{page_num}\n"
+        image_draw = img.copy()
+        matches_ref, matches_images, matches_other = re_match(content)
+
+        result_image = process_image_with_refs(image_draw, matches_ref, jdx)
+        draw_images.append(result_image)
+        for idx, a_match_image in enumerate(matches_images):
+            content = content.replace(a_match_image, f"![](images/{jdx}_{idx}.jpg)\n")
+
+        for idx, a_match_other in enumerate(matches_other):
+            # print(a_match_other)
+            content = (
+                content.replace(a_match_other, "")
+                .replace("\\coloneqq", ":=")
+                .replace("\\eqqcolon", "=:")
+                .replace("\n\n\n\n", "\n\n")
+                .replace("\n\n\n", "\n\n")
+            )
+
+        contents += content + f"\n{page_num}\n"
+        jdx += 1
+
+    with open(mmd_det_path, "w", encoding="utf-8") as afile:
+        afile.write(contents_det)
+
+    with open(mmd_path, "w", encoding="utf-8") as afile:
+        afile.write(contents)
+
+    pil_to_pdf_img2pdf(draw_images, pdf_out_path)

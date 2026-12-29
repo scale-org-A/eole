@@ -1,0 +1,15 @@
+model_path: "./nllb-1.3b-hf"
+transforms: ["nllb_tokenize"]
+transforms_configs:
+  nllb_tokenize:
+    src_lang: eng_Latn
+    tgt_lang: deu_Latn
+
+tgt_file_prefix: true
+
+gpu_ranks: [0]
+world_size: 1
+beam_size: 5
+
+src: test.en
+output: test.de

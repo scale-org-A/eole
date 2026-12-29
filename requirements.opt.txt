@@ -1,0 +1,4 @@
+pandas
+scipy
+bitsandbytes>=0.51.0
+pyarrow

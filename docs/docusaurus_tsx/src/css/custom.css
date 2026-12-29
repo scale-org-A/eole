@@ -1,0 +1,49 @@
+@import 'katex/dist/katex.min.css';
+
+.katex-display {
+  overflow-x: auto;
+  padding-block: 0.25rem;
+}
+
+:root {
+  --ifm-color-primary: #22624f;
+  --ifm-color-primary-dark: #1f5847;
+  --ifm-color-primary-darker: #1d5343;
+  --ifm-color-primary-darkest: #184537;
+  --ifm-color-primary-light: #256c57;
+  --ifm-color-primary-lighter: #27715b;
+  --ifm-color-primary-lightest: #2c8067;
+  --ifm-navbar-background-color: #fff;
+  --ifm-footer-background-color: #eef4ed;
+  --ifm-code-font-size: 95%;
+  --docusaurus-highlighted-code-line-bg: #16413018;
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #a7d7bf;
+  --ifm-color-primary-dark: #90cdaf;
+  --ifm-color-primary-darker: #84c8a7;
+  --ifm-color-primary-darkest: #61b98e;
+  --ifm-color-primary-light: #bee1cf;
+  --ifm-color-primary-lighter: #cae7d8;
+  --ifm-color-primary-lightest: #edf6f1;
+  --ifm-background-color: #14221e;
+  --ifm-navbar-background-color: #182923;
+  --ifm-footer-background-color: #182923;
+  --docusaurus-highlighted-code-line-bg: #d7ffe026;
+}
+
+.navbar__logo {
+  height: 1.65rem;
+}
+
+.navbar__logo img {
+  display: block;
+  width: auto;
+  max-width: 6rem;
+  object-fit: contain;
+}
+
+.navbar__title {
+  letter-spacing: -0.035em;
+}
